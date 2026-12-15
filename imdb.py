@@ -19,9 +19,6 @@ IMDB_RATINGS_FILENAME = 'title.ratings.tsv.gz'
 IMDB_RATINGS_URL = f'https://datasets.imdbws.com/{IMDB_RATINGS_FILENAME}'
 IMDB_RATINGS_LOCAL_FILEPATH = f'data/{IMDB_RATINGS_FILENAME}'
 
-# IMDb datasets use this string for missing values
-IMDB_NULL = '\\N'
-
 def download_extract_datafile(url: str, entity_class: type[IMDB_Entity]) -> Iterator[IMDB_Entity]:
     # Download dataset compressed file, locally
     filename = url.split('/')[-1]
@@ -46,10 +43,6 @@ def download_extract_datafile(url: str, entity_class: type[IMDB_Entity]) -> Iter
         for record in reader:
             if not entity_class.is_entity_record(record):
                 continue
-
-            for key in record:
-                if record[key] == IMDB_NULL:
-                    record[key] = None
 
             entity = entity_class.from_imdb_record(record)
             yield entity

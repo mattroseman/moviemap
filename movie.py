@@ -4,6 +4,10 @@ from sqlite3 import Connection
 from abc import ABC, abstractmethod
 from typing import Self
 
+
+# IMDb datasets use this string for missing values
+IMDB_NULL = '\\N'
+
 UPSERT_MOVIE_SQL = """
 INSERT INTO movies (id, title, original_title, year, runtime_minutes, genres, is_adult)
 VALUES (:id, :title, :original_title, :year, :runtime_minutes, :genres, :is_adult)
@@ -29,6 +33,14 @@ class IMDB_Entity(ABC):
 
     @abstractmethod
     def to_dict(self) -> dict: ...
+
+    @staticmethod
+    def clean_imdb_record(record: dict) -> dict:
+        for key in record:
+            if record[key] == IMDB_NULL:
+                record[key] = None
+
+        return record
 
     @classmethod
     @abstractmethod
@@ -80,6 +92,8 @@ class Rating(IMDB_Entity):
 
     @classmethod
     def from_imdb_record(cls, record: dict) -> Self:
+        record = Rating.clean_imdb_record(record)
+
         return Rating(
             movie_id=record['tconst'],
             average_rating=record['averageRating'],
@@ -140,6 +154,8 @@ class Movie(IMDB_Entity):
 
     @classmethod
     def from_imdb_record(cls, record: dict) -> Self:
+        record = Movie.clean_imdb_record(record)
+
         return Movie(
             id=record['tconst'],
             title=record['primaryTitle'],
