@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS movies (
     year            INTEGER,
     runtime_minutes INTEGER,
     genres          TEXT,              -- comma-separated, as in the IMDb dataset
-    is_adult        INTEGER NOT NULL DEFAULT 0
+    is_adult        INTEGER NOT NULL DEFAULT 0,
+    rating_avg      REAL,
+    rating_votes    INTEGER
 );
 """
 

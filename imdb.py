@@ -7,7 +7,7 @@ import requests
 import gzip
 
 import database
-from movie import Movie
+from movie import IMDB_Entity, Movie, Rating
 
 logger = logging.getLogger(__name__)
 
@@ -15,70 +15,75 @@ IMDB_BASICS_FILENAME = 'title.basics.tsv.gz'
 IMDB_BASICS_URL = f'https://datasets.imdbws.com/{IMDB_BASICS_FILENAME}'
 IMDB_BASICS_LOCAL_FILEPATH = f'data/{IMDB_BASICS_FILENAME}'
 
+IMDB_RATINGS_FILENAME = 'title.ratings.tsv.gz'
+IMDB_RATINGS_URL = f'https://datasets.imdbws.com/{IMDB_RATINGS_FILENAME}'
+IMDB_RATINGS_LOCAL_FILEPATH = f'data/{IMDB_RATINGS_FILENAME}'
+
 # IMDb datasets use this string for missing values
 IMDB_NULL = '\\N'
 
-def download_imdb_basics() -> str:
-    """
-    Downloads the latest IMDb basics dataset, as a compressed file, saved to the data directory.
+def download_extract_datafile(url: str, entity_class: type[IMDB_Entity]) -> Iterator[IMDB_Entity]:
+    # Download dataset compressed file, locally
+    filename = url.split('/')[-1]
+    local_filepath = f'data/{filename}'
 
-    returns: full filepath to downloaded compressed file
-    """
     try:
-        response = requests.get(IMDB_BASICS_URL)
+        response = requests.get(url)
     except requests.exceptions.RequestException as e:
-        logger.error(f'Error downloading {IMDB_BASICS_FILENAME}: {e}')
+        logger.error(f'Error downloading {filename}: {e}')
         return
     response.raise_for_status()
 
-    basics_data = response.content
-    with open(IMDB_BASICS_LOCAL_FILEPATH, 'wb') as f:
-        f.write(basics_data)
+    data = response.content
+    with open(local_filepath, 'wb') as f:
+        f.write(data)
 
-    logger.info(f'IMDb basics compressed dataset saved to {IMDB_BASICS_LOCAL_FILEPATH}')
-    return IMDB_BASICS_LOCAL_FILEPATH
+    logger.info(f'IMDb dataset saved to {local_filepath}')
 
-def extract_imdb_basics(filepath: str) -> Iterator[Movie]:
-    with gzip.open(filepath, 'rt', encoding='utf-8', newline='') as f:
+    # Extract and yield dataset records
+    with gzip.open(local_filepath, 'rt', encoding='utf-8', newline='') as f:
         reader = csv.DictReader(f, delimiter='\t', quoting=csv.QUOTE_NONE)
         for record in reader:
-            if record['titleType'] != 'movie':
+            if not entity_class.is_entity_record(record):
                 continue
 
             for key in record:
                 if record[key] == IMDB_NULL:
                     record[key] = None
 
-            yield Movie(
-                id=record['tconst'],
-                title=record['primaryTitle'],
-                original_title=record['originalTitle'],
-                year=record['startYear'],
-                runtime_minutes=record['runtimeMinutes'],
-                genres=record['genres'],
-                is_adult=record['isAdult'] or 0
-            )
+            entity = entity_class.from_imdb_record(record)
+            yield entity
 
-def load_imdb_basics(db: Connection, movies: Iterator[Movie]) -> int:
-    """
-    Upserts the given movies into the movies table of the given database connection.
+def download_extract_movies() -> Iterator[Movie]:
+    return download_extract_datafile(IMDB_BASICS_URL, Movie)
+def download_extract_ratings() -> Iterator[Rating]:
+    return download_extract_datafile(IMDB_RATINGS_URL, Rating)
 
-    returns: number of rows inserted or updated
+def sync_movies(db: Connection, movies: Iterator[Movie]) -> None:
     """
-    num_updates = Movie.upsert_many(db, movies)
-    return num_updates
+    Upserts the given list of Movie instances
+    into the movies table of the given database connection
+    """
+    count = Movie.upsert_many(db, movies)
+    logger.info(f'Upserted {count} movies into the database')
 
-def sync_imdb_basics(db: Connection) -> None:
+def sync_ratings(db: Connection, ratings: Iterator[Rating]) -> None:
     """
-    Downloads the latest IMDb basics dataset, and loads its movies into the database.
+    Upserts the given list of Rating instances
+    into the ratings table of the given database connection
     """
-    filepath = download_imdb_basics()
-    if filepath is None:
-        return
+    count = Rating.upsert_many(db, ratings)
+    logger.info(f'Upserted {count} ratings into the database')
 
-    movies = extract_imdb_basics(filepath)
-    count = load_imdb_basics(db, movies)
-    logger.info(f'Synced {count} movies into the database')
+def sync_imdb_data(db: Connection) -> None:
+    """
+    Downloads the latest IMDb datasets, and updates or inserts the records in the database
+    """
+    movies = download_extract_movies()
+    sync_movies(db, movies)
+
+    ratings = download_extract_ratings()
+    sync_ratings(db, ratings)
 
 if __name__ == '__main__':
     logging.basicConfig(
@@ -89,7 +94,6 @@ if __name__ == '__main__':
     db = database.connect()
     database.create_tables(db)
 
-    logger.info('Starting sync of IMDb basics dataset into database')
-    sync_imdb_basics(db)
+    sync_imdb_data(db)
 
     db.close()

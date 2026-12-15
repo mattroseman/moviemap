@@ -1,8 +1,10 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 from sqlite3 import Connection
+from abc import ABC, abstractmethod
+from typing import Self
 
-UPSERT_SQL = """
+UPSERT_MOVIE_SQL = """
 INSERT INTO movies (id, title, original_title, year, runtime_minutes, genres, is_adult)
 VALUES (:id, :title, :original_title, :year, :runtime_minutes, :genres, :is_adult)
 ON CONFLICT (id) DO UPDATE SET
@@ -14,8 +16,98 @@ ON CONFLICT (id) DO UPDATE SET
     is_adult = excluded.is_adult
 """
 
+UPSERT_RATING_SQL = """
+UPDATE movies
+SET rating_avg = :average_rating, rating_votes = :num_votes
+WHERE id = :movie_id
+"""
+
+
+class IMDB_Entity(ABC):
+    @abstractmethod
+    def __str__(self) -> str: ...
+
+    @abstractmethod
+    def to_dict(self) -> dict: ...
+
+    @classmethod
+    @abstractmethod
+    def from_imdb_record(cls, record: dict) -> Self:
+        """create instance from the IMDb datafile record"""
+        ...
+
+    @abstractmethod
+    def update_database(self, db: Connection) -> None:
+        """
+        Either updates or inserts this entity
+        into the appropriate table of the given database connection.
+        """
+        ...
+
+    @classmethod
+    @abstractmethod
+    def upsert_many(cls, db: Connection, entities: Iterable[Self]) -> int:
+        """
+        Upserts the given list of instances
+        into the appropriate table of the given database connection
+
+        returns: number of rows inserted or updated
+        """
+        ...
+
+    @classmethod
+    def is_entity_record(cls, record: dict) -> bool:
+        """
+        checks if the IMDb dataset record is of the type of this entity
+        """
+        return True
+
 @dataclass
-class Movie:
+class Rating(IMDB_Entity):
+    movie_id: str
+    average_rating: float
+    num_votes: int
+
+    def __str__(self):
+        return f'Rating(movie_id={self.movie_id}, average_rating={self.average_rating}, num_votes={self.num_votes})'
+
+    def to_dict(self) -> dict:
+        return {
+            'movie_id': self.movie_id,
+            'average_rating': self.average_rating,
+            'num_votes': self.num_votes,
+        }
+
+    @classmethod
+    def from_imdb_record(cls, record: dict) -> Self:
+        return Rating(
+            movie_id=record['tconst'],
+            average_rating=record['averageRating'],
+            num_votes=record['numVotes']
+        )
+
+    def update_database(self, db: Connection) -> None:
+        """
+        Updates the rating for this movie in the movies table of the given database connection.
+        """
+        with db:
+            db.execute(UPSERT_RATING_SQL, self.to_dict())
+
+    @classmethod
+    def upsert_many(cls, db: Connection, ratings: Iterable[Self]) -> int:
+        """
+        Upserts the given list of Rating instances
+        into the movies table of the given database connection
+
+        returns: number of rows inserted or updated
+        """
+        with db:  # commits on success, rolls back on error
+            cursor = db.executemany(UPSERT_RATING_SQL, (rating.to_dict() for rating in ratings))
+        return cursor.rowcount
+
+
+@dataclass
+class Movie(IMDB_Entity):
     id: str
     title: str
     original_title: str=None
@@ -23,6 +115,7 @@ class Movie:
     runtime_minutes: int=None
     genres: list[str]|str=None
     is_adult: bool=False
+    rating: Rating=None
 
     def __post_init__(self):
         # clean up genres, if a comma-separated string was given
@@ -41,7 +134,21 @@ class Movie:
             'runtime_minutes': self.runtime_minutes,
             'genres': ','.join(self.genres) if self.genres else None,
             'is_adult': int(self.is_adult),
+            'rating_avg': self.rating.average_rating if self.rating else None,
+            'rating_votes': self.rating.num_votes if self.rating else None,
         }
+
+    @classmethod
+    def from_imdb_record(cls, record: dict) -> Self:
+        return Movie(
+            id=record['tconst'],
+            title=record['primaryTitle'],
+            original_title=record['originalTitle'],
+            year=record['startYear'],
+            runtime_minutes=record['runtimeMinutes'],
+            genres=record['genres'],
+            is_adult=record['isAdult'] or 0
+        )
 
     def update_database(self, db: Connection) -> None:
         """
@@ -49,10 +156,10 @@ class Movie:
         into the movies table of the given database connection.
         """
         with db:
-            db.execute(UPSERT_SQL, self.to_dict())
+            db.execute(UPSERT_MOVIE_SQL, self.to_dict())
 
     @classmethod
-    def upsert_many(cls, db: Connection, movies: Iterable['Movie']) -> int:
+    def upsert_many(cls, db: Connection, movies: Iterable[Self]) -> int:
         """
         Upserts the given list of Movie instances
         into the movies table of the given database connection
@@ -60,5 +167,9 @@ class Movie:
         returns: number of rows inserted or updated
         """
         with db:  # commits on success, rolls back on error
-            cursor = db.executemany(UPSERT_SQL, (movie.to_dict() for movie in movies))
+            cursor = db.executemany(UPSERT_MOVIE_SQL, (movie.to_dict() for movie in movies))
         return cursor.rowcount
+
+    @classmethod
+    def is_entity_record(cls, record: dict) -> bool:
+        return record.get('titleType') == 'movie'
