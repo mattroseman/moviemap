@@ -14,13 +14,13 @@ CREATE TABLE IF NOT EXISTS movie (
 
 -- ========== LOCATION ==========
 CREATE TABLE IF NOT EXISTS location (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              TEXT PRIMARY KEY,  -- SHA-256 hex digest of the location string
     location        TEXT NOT NULL UNIQUE,
     latitude        REAL,
     longitude       REAL,
     geohash         TEXT,
     geocode_id      TEXT,
-    geocode_result  TEXT,
+    geocode_result  TEXT
 );
 
 -- index for geohash prefix searches, like geohash GLOB 'dr5r*'
@@ -30,7 +30,7 @@ CREATE INDEX IF NOT EXISTS location_geohash_index ON location (geohash);
 -- ========== MOVIE -> LOCATION MAP ==========
 CREATE TABLE IF NOT EXISTS movie_location_map (
     movie_id        TEXT NOT NULL REFERENCES movie(id),
-    location_id     INTEGER NOT NULL REFERENCES location(id),
+    location_id     TEXT NOT NULL REFERENCES location(id),
     description     TEXT, -- scene notes
     PRIMARY KEY (movie_id, location_id)
 );
