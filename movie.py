@@ -11,6 +11,9 @@ IMDB_NULL = '\\N'
 # if a movies receives less than this number of votes, it'll be
 # considered obscure and possibly excluded
 OBSCURE_NUM_VOTES_THRESHOLD = 1000
+# limit to how many movies will have their locations rescraped
+RESCRAPE_LIMIT = 1000
+RESCRAPE_DELAY_DAYS = 360
 
 UPSERT_MOVIE_SQL = """
 INSERT INTO movie (id, title, original_title, year, runtime_minutes, genres, is_adult)
@@ -194,21 +197,37 @@ class Movie(IMDB_Entity):
             rating=rating
         )
 
-    def query_movies_for_location_scraping(db: Connection) -> Iterable[Self]:
+    def get_movies_that_need_location_update(db: Connection) -> Iterable[Self]:
         """
         Queries the database for movies that meet the criteria for location scraping.
+
+        rules:
+        1. no obscure movies will be included
+        2. all movies with no previous location scrape
+        3. the first 1000 movies which haven't been scraped in a year
         """
         with db:
             cursor = db.execute(
                 """
-                SELECT * FROM movie
-                WHERE rating_votes > :num_votes:
-                AND (
-                    last_location_scrape IS NULL
-                    OR last_location_scrape < DATE('now', '-30 days')
+                WITH relevant_movies AS (
+                    SELECT * FROM movie
+                    WHERE rating_votes > :num_votes:
                 )
+
+                SELECT * FROM relevant_movies
+                WHERE last_location_scrape IS NULL
+
+                UNION
+
+                SELECT * FROM relevant_movies
+                WHERE last_location_scrape < DATE('now', '-:rescrape_delay_days: days')
+                LIMIT :rescrape_limit:
                 """,
-                {'num_votes': OBSCURE_NUM_VOTES_THRESHOLD}
+                {
+                    'num_votes': OBSCURE_NUM_VOTES_THRESHOLD,
+                    'rescrape_limit': RESCRAPE_LIMIT,
+                    'rescrape_delay_days': RESCRAPE_DELAY_DAYS
+                }
             )
 
         for row in cursor:

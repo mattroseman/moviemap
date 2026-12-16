@@ -72,26 +72,29 @@ def sync_ratings(db: Connection, ratings: Iterator[Rating]) -> None:
 
 def sync_locations(db: Connection) -> None:
     """
-    For movies that meat some threshold criteria, scrape the shooting-location info from IMDb, and update the database.
+    For movies that meet some threshold criteria, scrape the shooting-location info from IMDb, and update the database.
 
     Obscure movies, or movies which have recently had their locations checked will be skipped.
     """
-    movies = movies.query_movies_for_location_scraping(db)
-    for movie in movies:
-        locations = scrape.get_locations(movie)
-        if locations:
-            Location.upsert_locations(locations)
+    movies = Movie.get_movies_that_need_location_update(db)
+    locations = scrape.scrape_locations(movies)
+
+    for location in locations:
+        location.upsert(db)
 
 def sync_imdb_data(db: Connection) -> None:
     """
     Downloads the latest IMDb datasets, and updates or inserts the records in the database
     """
+    logger.info('Downloading latest movie dataset from IMDb')
     movies = download_extract_movies()
     sync_movies(db, movies)
 
+    logger.info('Downloading latest rating dataset from IMDb')
     ratings = download_extract_ratings()
     sync_ratings(db, ratings)
 
+    logger.info('Scraping location data')
     sync_locations(db)
 
 
