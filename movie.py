@@ -48,25 +48,6 @@ class IMDB_Entity(ABC):
         """create instance from the IMDb datafile record"""
         ...
 
-    @abstractmethod
-    def update_database(self, db: Connection) -> None:
-        """
-        Either updates or inserts this entity
-        into the appropriate table of the given database connection.
-        """
-        ...
-
-    @classmethod
-    @abstractmethod
-    def upsert_many(cls, db: Connection, entities: Iterable[Self]) -> int:
-        """
-        Upserts the given list of instances
-        into the appropriate table of the given database connection
-
-        returns: number of rows inserted or updated
-        """
-        ...
-
     @classmethod
     def is_entity_record(cls, record: dict) -> bool:
         """
