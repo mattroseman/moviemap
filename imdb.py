@@ -8,6 +8,8 @@ import gzip
 
 import database
 from movie import IMDB_Entity, Movie, Rating
+from location import Location
+import scrape
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +57,7 @@ def download_extract_ratings() -> Iterator[Rating]:
 def sync_movies(db: Connection, movies: Iterator[Movie]) -> None:
     """
     Upserts the given list of Movie instances
-    into the movies table of the given database connection
+    into the movie table of the given database connection
     """
     count = Movie.upsert_many(db, movies)
     logger.info(f'Upserted {count} movies into the database')
@@ -63,10 +65,22 @@ def sync_movies(db: Connection, movies: Iterator[Movie]) -> None:
 def sync_ratings(db: Connection, ratings: Iterator[Rating]) -> None:
     """
     Upserts the given list of Rating instances
-    into the ratings table of the given database connection
+    into the movie table of the given database connection
     """
     count = Rating.upsert_many(db, ratings)
     logger.info(f'Upserted {count} ratings into the database')
+
+def sync_locations(db: Connection) -> None:
+    """
+    For movies that meat some threshold criteria, scrape the shooting-location info from IMDb, and update the database.
+
+    Obscure movies, or movies which have recently had their locations checked will be skipped.
+    """
+    movies = movies.query_movies_for_location_scraping(db)
+    for movie in movies:
+        locations = scrape.get_locations(movie)
+        if locations:
+            Location.upsert_locations(locations)
 
 def sync_imdb_data(db: Connection) -> None:
     """
@@ -77,6 +91,9 @@ def sync_imdb_data(db: Connection) -> None:
 
     ratings = download_extract_ratings()
     sync_ratings(db, ratings)
+
+    sync_locations(db)
+
 
 if __name__ == '__main__':
     logging.basicConfig(

@@ -24,7 +24,6 @@ CREATE TABLE IF NOT EXISTS location (
 );
 
 -- index for geohash prefix searches, like geohash GLOB 'dr5r*'
--- (GLOB is case-sensitive, so SQLite can use this index for it; LIKE can't without extra settings)
 CREATE INDEX IF NOT EXISTS location_geohash_index ON location (geohash);
 
 -- ========== MOVIE -> LOCATION MAP ==========
@@ -35,5 +34,5 @@ CREATE TABLE IF NOT EXISTS movie_location_map (
     PRIMARY KEY (movie_id, location_id)
 );
 
--- index for finding all movies at a location (the primary key already covers lookups by movie)
+-- index for finding all movies at a location
 CREATE INDEX IF NOT EXISTS movie_location_map_location_index ON movie_location_map (location_id);

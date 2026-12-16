@@ -1,12 +1,16 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
-from sqlite3 import Connection
+from sqlite3 import Connection, Row
 from abc import ABC, abstractmethod
 from typing import Self
 
 
 # IMDb datasets use this string for missing values
 IMDB_NULL = '\\N'
+
+# if a movies receives less than this number of votes, it'll be
+# considered obscure and possibly excluded
+OBSCURE_NUM_VOTES_THRESHOLD = 1000
 
 UPSERT_MOVIE_SQL = """
 INSERT INTO movie (id, title, original_title, year, runtime_minutes, genres, is_adult)
@@ -147,36 +151,66 @@ class Movie(IMDB_Entity):
             is_adult=record['isAdult'] or 0
         )
 
-    def update_database(self, db: Connection) -> None:
-        """
-        Either updates or inserts this movie
-        into the movie table of the given database connection.
-        """
+    def upsert(self, db: Connection) -> None:
+        """upserts self to the movie table"""
         with db:
             db.execute(UPSERT_MOVIE_SQL, self.to_dict())
 
     @classmethod
     def upsert_many(cls, db: Connection, movies: Iterable[Self]) -> int:
         """
-        Upserts the given list of Movie instances
-        into the movie table of the given database connection
+        Upserts the given list of Movies to the movie table
 
         returns: number of rows inserted or updated
         """
         with db:  # commits on success, rolls back on error
             cursor = db.executemany(UPSERT_MOVIE_SQL, (movie.to_dict() for movie in movies))
+
         return cursor.rowcount
 
     @classmethod
     def is_entity_record(cls, record: dict) -> bool:
         return record.get('titleType') == 'movie'
 
-    def query_movies_for_location_scraping(db: Connection) -> List[Self]:
+    @classmethod
+    def from_row(cls, row: Row) -> Self:
+        """create instance from a movie table row"""
+        rating = None
+        if row['rating_votes'] is not None:
+            rating = Rating(
+                movie_id=row['id'],
+                average_rating=row['rating_avg'],
+                num_votes=row['rating_votes']
+            )
+
+        return cls(
+            id=row['id'],
+            title=row['title'],
+            original_title=row['original_title'],
+            year=row['year'],
+            runtime_minutes=row['runtime_minutes'],
+            genres=row['genres'],
+            is_adult=bool(row['is_adult']),
+            rating=rating
+        )
+
+    def query_movies_for_location_scraping(db: Connection) -> Iterable[Self]:
         """
         Queries the database for movies that meet the criteria for location scraping.
         """
-        db.query("""
-        SELECT * FROM movie
-        WHERE rating_votes > 1000
-          AND (last_location_scrape IS NULL OR last_location_scrape < DATE('now', '-30 days'))
-        """)
+        with db:
+            cursor = db.execute(
+                """
+                SELECT * FROM movie
+                WHERE rating_votes > :num_votes:
+                AND (
+                    last_location_scrape IS NULL
+                    OR last_location_scrape < DATE('now', '-30 days')
+                )
+                """,
+                {'num_votes': OBSCURE_NUM_VOTES_THRESHOLD}
+            )
+
+        for row in cursor:
+            movie = Movie.from_row(row)
+            yield movie
