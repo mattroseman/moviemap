@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS movie (
     is_adult               INTEGER NOT NULL DEFAULT 0,
     rating_avg             REAL,
     rating_votes           INTEGER,
-    locations_last_updated TIMESTAMP  -- tracks last scrape for locations data, for this movie
+    last_location_scrape   TIMESTAMP  -- last timestamp locations were scraped for this movie
 );
 
 -- ========== LOCATION ==========

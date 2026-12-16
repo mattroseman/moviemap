@@ -1,8 +1,9 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
-from sqlite3 import Connection, Row
 from abc import ABC, abstractmethod
 from typing import Self
+
+from database import db
 
 
 # IMDb datasets use this string for missing values
@@ -88,24 +89,21 @@ class Rating(IMDB_Entity):
             num_votes=record['numVotes']
         )
 
-    def update_database(self, db: Connection) -> None:
-        """
-        Updates the rating for this movie in the movie table of the given database connection.
-        """
-        with db:
-            db.execute(UPSERT_RATING_SQL, self.to_dict())
+    def update_database(self) -> None:
+        """updates the rating for this movie in the movie table"""
+        db.query(UPSERT_RATING_SQL, self.to_dict())
 
     @classmethod
-    def upsert_many(cls, db: Connection, ratings: Iterable[Self]) -> int:
+    def upsert_many(cls, ratings: Iterable[Self]) -> int:
         """
-        Upserts the given list of Rating instances
-        into the movie table of the given database connection
+        upserts the given ratings into their movie records
 
         returns: number of rows inserted or updated
         """
-        with db:  # commits on success, rolls back on error
-            cursor = db.executemany(UPSERT_RATING_SQL, (rating.to_dict() for rating in ratings))
-        return cursor.rowcount
+        rating_params = (rating.to_dict() for rating in ratings)
+
+        rating_count = db.query_batch(UPSERT_RATING_SQL, rating_params)
+        return rating_count
 
 
 @dataclass
@@ -154,29 +152,28 @@ class Movie(IMDB_Entity):
             is_adult=record['isAdult'] or 0
         )
 
-    def upsert(self, db: Connection) -> None:
+    def upsert(self) -> None:
         """upserts self to the movie table"""
-        with db:
-            db.execute(UPSERT_MOVIE_SQL, self.to_dict())
+        db.query(UPSERT_MOVIE_SQL, self.to_dict())
 
     @classmethod
-    def upsert_many(cls, db: Connection, movies: Iterable[Self]) -> int:
+    def upsert_many(cls, movies: Iterable[Self]) -> int:
         """
-        Upserts the given list of Movies to the movie table
+        upserts the given movies to the movie table
 
         returns: number of rows inserted or updated
         """
-        with db:  # commits on success, rolls back on error
-            cursor = db.executemany(UPSERT_MOVIE_SQL, (movie.to_dict() for movie in movies))
+        movie_params = (movie.to_dict() for movie in movies)
 
-        return cursor.rowcount
+        movie_count = db.query_batch(UPSERT_MOVIE_SQL, movie_params)
+        return movie_count
 
     @classmethod
     def is_entity_record(cls, record: dict) -> bool:
         return record.get('titleType') == 'movie'
 
     @classmethod
-    def from_row(cls, row: Row) -> Self:
+    def from_row(cls, row: dict) -> Self:
         """create instance from a movie table row"""
         rating = None
         if row['rating_votes'] is not None:
@@ -197,7 +194,8 @@ class Movie(IMDB_Entity):
             rating=rating
         )
 
-    def get_movies_that_need_location_update(db: Connection) -> Iterable[Self]:
+    @classmethod
+    def get_movies_that_need_locations(cls) -> Iterable[Self]:
         """
         Queries the database for movies that meet the criteria for location scraping.
 
@@ -206,30 +204,31 @@ class Movie(IMDB_Entity):
         2. all movies with no previous location scrape
         3. the first 1000 movies which haven't been scraped in a year
         """
-        with db:
-            cursor = db.execute(
-                """
-                WITH relevant_movies AS (
-                    SELECT * FROM movie
-                    WHERE rating_votes > :num_votes:
-                )
-
-                SELECT * FROM relevant_movies
-                WHERE last_location_scrape IS NULL
-
-                UNION
-
-                SELECT * FROM relevant_movies
-                WHERE last_location_scrape < DATE('now', '-:rescrape_delay_days: days')
-                LIMIT :rescrape_limit:
-                """,
-                {
-                    'num_votes': OBSCURE_NUM_VOTES_THRESHOLD,
-                    'rescrape_limit': RESCRAPE_LIMIT,
-                    'rescrape_delay_days': RESCRAPE_DELAY_DAYS
-                }
+        rows = db.query(
+            """
+            WITH relevant_movies AS (
+                SELECT * FROM movie
+                WHERE rating_votes > :num_votes
             )
 
-        for row in cursor:
-            movie = Movie.from_row(row)
-            yield movie
+            SELECT * FROM relevant_movies
+            WHERE last_location_scrape IS NULL
+
+            UNION ALL
+
+            SELECT * FROM (
+                SELECT * FROM relevant_movies
+                WHERE last_location_scrape < DATE('now', :rescrape_delay)
+                ORDER BY last_location_scrape
+                LIMIT :rescrape_limit
+            )
+            """,
+            {
+                'num_votes': OBSCURE_NUM_VOTES_THRESHOLD,
+                'rescrape_limit': RESCRAPE_LIMIT,
+                'rescrape_delay': f'-{RESCRAPE_DELAY_DAYS} days'
+            }
+        )
+
+        for row in rows:
+            yield cls.from_row(row)

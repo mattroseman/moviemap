@@ -1,9 +1,9 @@
 from dataclasses import dataclass
-from sqlite3 import Connection
 from collections.abc import Iterable
 from typing import Self
 
 import utils
+from database import db
 
 UPSERT_LOCATION_SQL = """
 INSERT INTO location (id, location, latitude, longitude, geohash, geocode_id, geocode_result)
@@ -56,33 +56,37 @@ class Location:
             'geocode_result': self.geocode_result
         }
 
-    def upsert(self, db: Connection) -> None:
+    def upsert(self) -> None:
         """upserts this location and its mapping to its movie"""
-        with db:
-            db.execute(UPSERT_LOCATION_SQL, self.to_dict())
-            if self.movie_id is not None:
-                db.execute(
-                    UPSERT_MOVIE_LOCATION_MAP_SQL,
-                    {'movie_id': self.movie_id, 'location_id': self.id, 'description': self.description}
-                )
+        db.query(UPSERT_LOCATION_SQL, self.to_dict())
+        db.query(UPSERT_MOVIE_LOCATION_MAP_SQL, {
+            'movie_id': self.movie_id,
+            'location_id': self.id,
+            'description': self.description
+        })
 
     @classmethod
-    def upsert_many(cls, db: Connection, locations: Iterable[Self]) -> int:
+    def upsert_many(cls, locations: Iterable[Self]) -> int:
         """
-        upserts the given locations, and the movie mappings of those with a movie_id, in one transaction
+        upserts the given locations, and the movie mappings of those with a movie_id
 
         returns: number of location rows inserted or updated
         """
         locations = list(locations)
 
-        with db:
-            cursor = db.executemany(UPSERT_LOCATION_SQL, (location.to_dict() for location in locations))
-            db.executemany(
-                UPSERT_MOVIE_LOCATION_MAP_SQL,
-                (
-                    {'movie_id': location.movie_id, 'location_id': location.id, 'description': location.description}
-                    for location in locations
-                    if location.movie_id is not None
-                )
-            )
-        return cursor.rowcount
+        location_params = [location.to_dict() for location in locations]
+
+        location_maps_params = []
+        for location in locations:
+            if location.movie_id is None:
+                continue
+
+            location_maps_params.append({
+                'movie_id': location.movie_id,
+                'location_id': location.id,
+                'description': location.description
+            })
+
+        location_count = db.query_batch(UPSERT_LOCATION_SQL, location_params)
+        db.query_batch(UPSERT_MOVIE_LOCATION_MAP_SQL, location_maps_params)
+        return location_count

@@ -1,12 +1,11 @@
 import csv
 import logging
 from collections.abc import Iterator
-from sqlite3 import Connection
 
 import requests
 import gzip
 
-import database
+from database import db
 from movie import IMDB_Entity, Movie, Rating
 from location import Location
 import scrape
@@ -54,48 +53,42 @@ def download_extract_movies() -> Iterator[Movie]:
 def download_extract_ratings() -> Iterator[Rating]:
     return download_extract_datafile(IMDB_RATINGS_URL, Rating)
 
-def sync_movies(db: Connection, movies: Iterator[Movie]) -> None:
-    """
-    Upserts the given list of Movie instances
-    into the movie table of the given database connection
-    """
-    count = Movie.upsert_many(db, movies)
+def sync_movies(movies: Iterator[Movie]) -> None:
+    """upserts the list of Movies into the movie table"""
+    count = Movie.upsert_many(movies)
     logger.info(f'Upserted {count} movies into the database')
 
-def sync_ratings(db: Connection, ratings: Iterator[Rating]) -> None:
-    """
-    Upserts the given list of Rating instances
-    into the movie table of the given database connection
-    """
-    count = Rating.upsert_many(db, ratings)
+def sync_ratings(ratings: Iterator[Rating]) -> None:
+    """upserts the list of Ratings into their respective movie records"""
+    count = Rating.upsert_many(ratings)
     logger.info(f'Upserted {count} ratings into the database')
 
-def sync_locations(db: Connection) -> None:
+def sync_locations() -> None:
     """
     For movies that meet some threshold criteria, scrape the shooting-location info from IMDb, and update the database.
 
     Obscure movies, or movies which have recently had their locations checked will be skipped.
     """
-    movies = Movie.get_movies_that_need_location_update(db)
+    movies = Movie.get_movies_that_need_locations()
     locations = scrape.scrape_locations(movies)
 
     for location in locations:
-        location.upsert(db)
+        location.upsert()
 
-def sync_imdb_data(db: Connection) -> None:
+def sync_imdb_data() -> None:
     """
     Downloads the latest IMDb datasets, and updates or inserts the records in the database
     """
     logger.info('Downloading latest movie dataset from IMDb')
     movies = download_extract_movies()
-    sync_movies(db, movies)
+    sync_movies(movies)
 
     logger.info('Downloading latest rating dataset from IMDb')
     ratings = download_extract_ratings()
-    sync_ratings(db, ratings)
+    sync_ratings(ratings)
 
     logger.info('Scraping location data')
-    sync_locations(db)
+    sync_locations()
 
 
 if __name__ == '__main__':
@@ -104,9 +97,8 @@ if __name__ == '__main__':
         format='%(asctime)s %(levelname)s %(name)s: %(message)s',
     )
 
-    db = database.connect()
-    database.create_tables(db)
-
-    sync_imdb_data(db)
-
-    db.close()
+    db.create_tables()
+    try:
+        sync_imdb_data()
+    finally:
+        db.close()
