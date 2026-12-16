@@ -4,21 +4,12 @@ from sqlite3 import Connection
 
 DB_FILEPATH = "data/moviemap.db"
 
+SCHEMA = ""
+with open("schema.sql", "r") as f:
+    SCHEMA = f.read()
+
 logger = logging.getLogger(__name__)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS movies (
-    id              TEXT PRIMARY KEY,  -- IMDb title ID, e.g. 'tt0111161'
-    title           TEXT NOT NULL,
-    original_title  TEXT,
-    year            INTEGER,
-    runtime_minutes INTEGER,
-    genres          TEXT,              -- comma-separated, as in the IMDb dataset
-    is_adult        INTEGER NOT NULL DEFAULT 0,
-    rating_avg      REAL,
-    rating_votes    INTEGER
-);
-"""
 
 def create_tables(conn: Connection) -> None:
     """

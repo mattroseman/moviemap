@@ -9,7 +9,7 @@ from typing import Self
 IMDB_NULL = '\\N'
 
 UPSERT_MOVIE_SQL = """
-INSERT INTO movies (id, title, original_title, year, runtime_minutes, genres, is_adult)
+INSERT INTO movie (id, title, original_title, year, runtime_minutes, genres, is_adult)
 VALUES (:id, :title, :original_title, :year, :runtime_minutes, :genres, :is_adult)
 ON CONFLICT (id) DO UPDATE SET
     title = excluded.title,
@@ -21,7 +21,7 @@ ON CONFLICT (id) DO UPDATE SET
 """
 
 UPSERT_RATING_SQL = """
-UPDATE movies
+UPDATE movie
 SET rating_avg = :average_rating, rating_votes = :num_votes
 WHERE id = :movie_id
 """
@@ -102,7 +102,7 @@ class Rating(IMDB_Entity):
 
     def update_database(self, db: Connection) -> None:
         """
-        Updates the rating for this movie in the movies table of the given database connection.
+        Updates the rating for this movie in the movie table of the given database connection.
         """
         with db:
             db.execute(UPSERT_RATING_SQL, self.to_dict())
@@ -111,7 +111,7 @@ class Rating(IMDB_Entity):
     def upsert_many(cls, db: Connection, ratings: Iterable[Self]) -> int:
         """
         Upserts the given list of Rating instances
-        into the movies table of the given database connection
+        into the movie table of the given database connection
 
         returns: number of rows inserted or updated
         """
@@ -169,7 +169,7 @@ class Movie(IMDB_Entity):
     def update_database(self, db: Connection) -> None:
         """
         Either updates or inserts this movie
-        into the movies table of the given database connection.
+        into the movie table of the given database connection.
         """
         with db:
             db.execute(UPSERT_MOVIE_SQL, self.to_dict())
@@ -178,7 +178,7 @@ class Movie(IMDB_Entity):
     def upsert_many(cls, db: Connection, movies: Iterable[Self]) -> int:
         """
         Upserts the given list of Movie instances
-        into the movies table of the given database connection
+        into the movie table of the given database connection
 
         returns: number of rows inserted or updated
         """
@@ -189,3 +189,13 @@ class Movie(IMDB_Entity):
     @classmethod
     def is_entity_record(cls, record: dict) -> bool:
         return record.get('titleType') == 'movie'
+
+    def query_movies_for_location_scraping(db: Connection) -> List[Self]:
+        """
+        Queries the database for movies that meet the criteria for location scraping.
+        """
+        db.query("""
+        SELECT * FROM movie
+        WHERE rating_votes > 1000
+          AND (last_location_scrape IS NULL OR last_location_scrape < DATE('now', '-30 days'))
+        """)
